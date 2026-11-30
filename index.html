@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Run your Python step by step and watch what your own code does, including the moment it goes wrong." />
+    <title>Watch My Code</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233b6cf6'/><rect x='7' y='16' width='4' height='9' rx='1' fill='white'/><rect x='14' y='9' width='4' height='16' rx='1' fill='%23f2b134'/><rect x='21' y='13' width='4' height='12' rx='1' fill='white'/></svg>" />
+    <script>
+      (function () {
+        var saved = localStorage.getItem('theme')
+        if (saved === 'dark' || saved === 'light') document.documentElement.setAttribute('data-theme', saved)
+      })()
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="8" class="logo-bg"/><rect x="7" y="16" width="4" height="9" rx="1" fill="#fff"/><rect x="14" y="9" width="4" height="16" rx="1" fill="#f2b134"/><rect x="21" y="13" width="4" height="12" rx="1" fill="#fff"/></svg>
+        <span>Watch My Code</span>
+      </div>
+      <label class="ex">Example
+        <select id="examples"></select>
+      </label>
+      <div class="spacer"></div>
+      <span id="status" class="status loading">Loading Python…</span>
+      <button id="theme" class="ghost-btn" title="Toggle dark / light mode">🌙</button>
+      <button id="share" class="ghost-btn" title="Copy a link to this code">Share</button>
+      <button id="run" class="primary" disabled>Run <kbd>Ctrl ↵</kbd></button>
+    </header>
+
+    <main class="layout">
+      <section class="left">
+        <div class="editor-wrap">
+          <div id="editor"></div>
+          <div id="stale" class="stale" hidden>Code changed. Run again to update.</div>
+        </div>
+        <details class="stdin">
+          <summary>Input for <code>input()</code></summary>
+          <textarea id="stdin" rows="3" placeholder="One line per input() call" spellcheck="false"></textarea>
+        </details>
+        <div class="panel output">
+          <div class="panel-head">Output</div>
+          <pre id="output"></pre>
+        </div>
+      </section>
+
+      <section class="right">
+        <div id="caption" class="caption"></div>
+        <div class="stage">
+          <div class="stage-head">
+            <span class="stage-title">View</span>
+            <select id="view-select" disabled></select>
+          </div>
+          <div id="view" class="view"></div>
+        </div>
+        <div id="player" class="player"></div>
+        <div class="bottom">
+          <div class="panel">
+            <div class="panel-head">Variables</div>
+            <div id="vars" class="vars"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">Checks</div>
+            <div id="checks" class="checks"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

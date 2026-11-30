@@ -1,0 +1,27 @@
+{
+  "name": "watch-my-code",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-pyodide.js",
+    "dev": "vite",
+    "prebuild": "node scripts/copy-pyodide.js",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "python3 tests/test_tracer.py && node tests/logic.test.js"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0"
+  },
+  "dependencies": {
+    "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "codemirror": "^6.0.2",
+    "d3": "^7.9.0",
+    "pyodide": "^314.0.7"
+  }
+}
