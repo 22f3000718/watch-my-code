@@ -128,19 +128,20 @@ def _limited_call(func, args):
         sys.settrace(old)
 
 
-def check(kind, func, args):
+def _run(kind, func, args):
     call_args = [copy.deepcopy(a) for a in args]
     try:
         ret = _limited_call(func, call_args)
     except _Stuck:
-        return ("fail", "never finished")
+        return "fail", "never finished", None
     except Exception as e:
-        return ("fail", "crashed: %s" % type(e).__name__)
+        return "fail", "crashed: %s" % type(e).__name__, None
 
     if kind == "sort":
         expected = sorted(args[0])
         actual = ret if ret is not None else call_args[0]
-        return ("pass", None) if actual == expected else ("fail", "wrong result")
+        ok = actual == expected
+        return ("pass" if ok else "fail"), (None if ok else "wrong result"), actual
 
     if kind == "search":
         arr, target = args
@@ -149,9 +150,32 @@ def check(kind, func, args):
             ok = isinstance(ret, int) and not isinstance(ret, bool) and 0 <= ret < len(arr) and arr[ret] == target
         else:
             ok = ret in (-1, None, False)
-        return ("pass", None) if ok else ("fail", "wrong result")
+        return ("pass" if ok else "fail"), (None if ok else "wrong result"), ret
 
     raise ValueError("unknown kind: %r" % kind)
+
+
+def check(kind, func, args):
+    status, reason, _ = _run(kind, func, args)
+    return status, reason
+
+
+def _closest_nonneg_failing_value(kind, fails, arr, i):
+    v = arr[i]
+    candidates = []
+    for magnitude in range(abs(v)):
+        candidates += [0] if magnitude == 0 else [magnitude, -magnitude]
+    if v < 0:
+        candidates.append(-v)  # same magnitude, flip to non-negative, as a last resort
+
+    for candidate_val in candidates:
+        candidate = list(arr)
+        candidate[i] = candidate_val
+        if kind == "search" and candidate != sorted(candidate):
+            continue
+        if fails(candidate):
+            return candidate_val
+    return None
 
 
 def shrink(kind, func, failing_args):
@@ -175,15 +199,11 @@ def shrink(kind, func, failing_args):
     while changed:
         changed = False
         for i in range(len(arr)):
-            v = arr[i]
-            if v == 0:
+            if arr[i] == 0:
                 continue
-            candidate = list(arr)
-            candidate[i] = v - 1 if v > 0 else v + 1
-            if kind == "search" and candidate != sorted(candidate):
-                continue
-            if fails(candidate):
-                arr = candidate
+            best = _closest_nonneg_failing_value(kind, fails, arr, i)
+            if best is not None:
+                arr[i] = best
                 changed = True
                 break
 
@@ -197,40 +217,38 @@ def _input_repr(kind, args):
     return "%s, target %r" % (repr(arr), target)
 
 
-def _describe(kind, func, args, reason):
+def _describe(kind, args, reason, actual, tested):
     where = _input_repr(kind, args)
     if reason == "never finished":
-        return "Breaks on %s: never finished (infinite loop)" % where
-    if reason.startswith("crashed"):
-        return "Breaks on %s: %s" % (where, reason)
-
-    call_args = [copy.deepcopy(a) for a in args]
-    try:
-        ret = _limited_call(func, call_args)
-    except _Stuck:
-        return "Breaks on %s: never finished (infinite loop)" % where
-    except Exception as e:
-        return "Breaks on %s: crashed: %s" % (where, type(e).__name__)
-
-    if kind == "sort":
+        body = "never finished (infinite loop)"
+    elif reason.startswith("crashed"):
+        body = reason
+    elif kind == "sort":
         expected = sorted(args[0])
-        actual = ret if ret is not None else call_args[0]
-        return "Breaks on %s: returned %s instead of %s" % (where, repr(actual), repr(expected))
+        body = "returned %s instead of %s" % (repr(actual), repr(expected))
+    else:
+        arr, target = args
+        matches = [i for i, v in enumerate(arr) if v == target]
+        expected_desc = "an index for %r" % (target,) if matches else "not found (-1, None, or False)"
+        body = "returned %r instead of %s" % (actual, expected_desc)
+    return "Breaks on %s: %s (tested %d input%s)" % (where, body, tested, "" if tested == 1 else "s")
 
-    arr, target = args
-    matches = [i for i, v in enumerate(arr) if v == target]
-    expected_desc = "an index for %r" % (target,) if matches else "not found (-1, None, or False)"
-    return "Breaks on %s: returned %r instead of %s" % (where, ret, expected_desc)
+
+KEEP_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom)
 
 
 def replay_source(code, name, args):
     tree = ast.parse(code)
-    keep = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom))]
-    module = ast.Module(body=keep, type_ignores=[])
-    ast.fix_missing_locations(module)
-    src = ast.unparse(module)
+    lines = code.splitlines()
+    out = [""] * len(lines)
+    for node in tree.body:
+        if isinstance(node, KEEP_TYPES):
+            start = node.lineno - 1
+            end = getattr(node, "end_lineno", node.lineno)
+            for i in range(start, end):
+                out[i] = lines[i]
     call = "%s(%s)" % (name, ", ".join(repr(a) for a in args))
-    return src + "\n\n" + call + "\n"
+    return "\n".join(out) + "\n\n" + call + "\n"
 
 
 def hunt(code, force_kind=None):
@@ -267,7 +285,7 @@ def hunt(code, force_kind=None):
 
     _, original, reason = best
     shrunk = shrink(target["kind"], func, original)
-    shrunk_status, shrunk_reason = check(target["kind"], func, shrunk)
+    shrunk_status, shrunk_reason, actual = _run(target["kind"], func, shrunk)
     if shrunk_status == "fail":
         reason = shrunk_reason
     return {
@@ -277,7 +295,9 @@ def hunt(code, force_kind=None):
         "original": original,
         "shrunk": shrunk,
         "reason": reason,
-        "message": _describe(target["kind"], func, shrunk, reason),
+        "actual": actual,
+        "tested": tested,
+        "message": _describe(target["kind"], shrunk, reason, actual, tested),
         "replay": replay_source(code, target["name"], shrunk),
     }
 

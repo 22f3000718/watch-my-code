@@ -46,12 +46,25 @@ applyTheme()
 
 const state = {
   rec: null, lines: [], options: [], view: null, kind: null, checks: [], runId: 0, source: '',
-  huntId: 0, huntResult: null, preview: false, badStep: null,
+  huntId: 0, huntResult: null, preview: false, badStep: null, watching: null,
 }
 
 function setStatus(text, cls) {
   el.status.textContent = text
   el.status.className = 'status ' + (cls || '')
+}
+
+function pyRepr(v) {
+  if (v === null) return 'None'
+  if (v === true) return 'True'
+  if (v === false) return 'False'
+  if (Array.isArray(v)) return '[' + v.map(pyRepr).join(', ') + ']'
+  return String(v)
+}
+
+function watchStatus(w) {
+  if (w.kind === 'sort') return `${pyRepr(w.shrunk[0])} became ${pyRepr(w.actual)}`
+  return `${pyRepr(w.shrunk[0])}, target ${pyRepr(w.shrunk[1])} returned ${pyRepr(w.actual)}`
 }
 
 let worker = null
@@ -173,7 +186,7 @@ addEventListener('pagehide', () => {
 
 const shared = readHash()
 state.draft = shared ?? loadDraft()
-const startCode = shared ?? examples.find(e => e.name === 'bubble_sort.py')?.code ?? ''
+const startCode = shared ?? examples.find(e => e.name === 'sneaky_sort.py')?.code ?? ''
 const editor = createEditor(document.getElementById('editor'), {
   doc: startCode,
   onRun: () => run(),
@@ -259,6 +272,7 @@ function clearRecording() {
   state.huntResult = null
   state.preview = false
   state.badStep = null
+  state.watching = null
   el.huntBar.hidden = true
   player.load(0)
   editor.clear()
@@ -303,7 +317,9 @@ function load(code, rec, { preview = false } = {}) {
   const bad = state.checks.find(c => c.badValues)
   state.badStep = bad ? { step: bad.step, ref: bad.ref, values: bad.badValues } : null
   const n = rec.steps.length
+  if (!preview) state.watching = null
   updateRunStatus()
+  if (preview && state.watching) setStatus(watchStatus(state.watching), 'bad')
 
   el.viewSelect.innerHTML = state.options.map((o, k) => `<option value="${k}">${escapeHtml(o.label)}${k === 0 ? ' (auto)' : ''}</option>`).join('')
   el.viewSelect.disabled = state.options.length < 2
@@ -418,6 +434,7 @@ function renderChecks() {
 el.checks.addEventListener('click', e => {
   const watch = e.target.closest('.hunt-watch')
   if (watch && state.huntResult && state.huntResult.status === 'fail') {
+    state.watching = state.huntResult
     runCode(state.huntResult.replay, { preview: true })
     return
   }

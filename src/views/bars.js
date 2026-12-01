@@ -54,6 +54,12 @@ export function createBars(el, rec, opt, ctx) {
     maxLen = Math.max(maxLen, nums.length)
   }
 
+  const lastKnown = []
+  for (let i = 0, last = -1; i < tokens.length; i++) {
+    if (tokens[i]) last = i
+    lastKnown.push(last)
+  }
+
   let svg = null
   let g = null
 
@@ -70,20 +76,21 @@ export function createBars(el, rec, opt, ctx) {
   }
 
   function render(i, dur) {
-    const step = rec.steps[i]
-    const o = step.objects[ref]
-    if (!o || !tokens[i]) {
+    const effective = tokens[i] ? i : lastKnown[i]
+    if (effective === -1) {
       svg = null
       placeholder(el, `${opt.name} does not exist yet`)
       return
     }
+    const step = rec.steps[effective]
+    const o = step.objects[ref]
     ensure()
     const { w, h } = size(el)
     svg.attr('width', w).attr('height', h)
     const items = o.items.map(v => (typeof v === 'number' ? v : 0))
     const n = items.length
-    const prev = i > 0 ? rec.steps[i - 1].objects[ref] : null
-    const prevTok = i > 0 ? tokens[i - 1] : null
+    const prev = effective > 0 ? rec.steps[effective - 1].objects[ref] : null
+    const prevTok = effective > 0 ? tokens[effective - 1] : null
 
     const touched = touchedIndexes(ctx.lines[step.line - 1], step, ref)
       .map(t => ({ ...t, index: t.index < 0 ? t.index + n : t.index }))
@@ -93,7 +100,7 @@ export function createBars(el, rec, opt, ctx) {
     const slots = Math.max(maxLen, n + (outside.length || ptrs.some(p => p.index === n) ? 1 : 0))
     const iIndex = ptrs.find(p => p.name === 'i')?.index
     const jIndex = ptrs.find(p => p.name === 'j')?.index
-    const badHere = ctx.bad && ctx.bad.ref === ref && ctx.bad.step === i ? new Set(ctx.bad.values) : null
+    const badHere = ctx.bad && ctx.bad.ref === ref && ctx.bad.step === effective ? new Set(ctx.bad.values) : null
 
     const m = { top: 28, bottom: 34 + 16 * Math.min(3, ptrs.length + 1), left: 16, right: 16 }
     const x = d3.scaleBand().domain(d3.range(slots)).range([m.left, w - m.right]).paddingInner(0.18).paddingOuter(0.1)
@@ -104,7 +111,7 @@ export function createBars(el, rec, opt, ctx) {
 
     g.select('.baseline').attr('x1', m.left).attr('x2', w - m.right).attr('y1', y0).attr('y2', y0)
 
-    const tok = tokens[i]
+    const tok = tokens[effective]
     const prevVal = new Map()
     if (prevTok && prev && prev.items) prevTok.forEach((t, k) => prevVal.set(t, prev.items[k]))
     const data = items.map((v, k) => ({

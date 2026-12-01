@@ -285,7 +285,22 @@ def test_hunt_shrinks_dedup_bug_to_two_item_duplicate():
 
 def test_hunt_message_matches_breaks_on_format():
     result = hunter.hunt(BAD_SORT_DEDUP_CODE)
-    assert result["message"] == "Breaks on [2, 2]: returned [2] instead of [2, 2]"
+    assert result["message"] == "Breaks on [2, 2]: returned [2] instead of [2, 2] (tested 300 inputs)"
+
+
+def test_hunt_fail_message_shows_tested_count():
+    result = hunter.hunt(BAD_SORT_DEDUP_CODE)
+    assert "tested %d input" % result["tested"] in result["message"]
+
+
+def test_hunt_pass_message_shows_tested_count_via_tested_field():
+    result = hunter.hunt(GOOD_SORT_CODE)
+    assert result["tested"] > 0
+
+
+def test_hunt_fail_result_includes_actual_value():
+    result = hunter.hunt(BAD_SORT_DEDUP_CODE)
+    assert result["actual"] == [2]
 
 
 def test_hunt_replay_defines_function_and_calls_it_with_shrunk_args():
@@ -294,6 +309,39 @@ def test_hunt_replay_defines_function_and_calls_it_with_shrunk_args():
     exec(compile(result["replay"], "<replay>", "exec"), ns)
     assert "bubble_sort" in ns
     assert "nums" not in ns  # the original script's own top-level code is not replayed
+
+
+def test_replay_source_preserves_original_line_numbers():
+    result = hunter.hunt(BAD_SORT_DEDUP_CODE)
+    replay_lines = result["replay"].splitlines()
+    original_lines = BAD_SORT_DEDUP_CODE.splitlines()
+    # the function def is on line 2 of BAD_SORT_DEDUP_CODE (line 1 is blank)
+    def_line = next(i for i, l in enumerate(original_lines) if l.startswith("def bubble_sort"))
+    assert replay_lines[def_line].startswith("def bubble_sort")
+
+
+def test_shrink_keeps_negative_only_down_to_the_smallest_magnitude_that_still_fails():
+    def flags_negative(arr):
+        if any(v < 0 for v in arr):
+            return sorted(arr) + [0]
+        return sorted(arr)
+
+    # the bug genuinely needs a negative value, so shrink should still keep
+    # the sign, but only at the smallest magnitude that still triggers it
+    shrunk = hunter.shrink("sort", flags_negative, ([-3],))
+    assert shrunk == ([-1],)
+
+
+def test_shrink_crosses_zero_to_reach_nonnegative_when_still_failing():
+    def flags_specific_magnitude(arr):
+        # fails whenever arr contains a value with abs() == 4, regardless of sign
+        if any(abs(v) == 4 for v in arr):
+            return sorted(arr) + [0]
+        return sorted(arr)
+
+    shrunk = hunter.shrink("sort", flags_specific_magnitude, ([-4, 1],))
+    # -4 should shrink toward the non-negative 4 rather than staying negative or going to -1..-3
+    assert shrunk[0][0] == 4
 
 
 def test_hunt_force_kind_overrides_arity_guess():
