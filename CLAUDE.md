@@ -33,3 +33,19 @@ Run `npm test` and `npm run build` after every change.
 ## Examples
 `examples/*.py` each contain a real bug: bubble sort loses values, binary search gets stuck, BFS visits a node twice.
 Keep the bugs.
+
+## Edge-Case Hunter
+After a normal run, test the user's main function on many small inputs,
+find the smallest one that breaks it, and offer to animate that run.
+
+- Supported kinds: "sort" (f(list) sorts it, returned or in place) and
+  "search" (f(sorted_list, target) returns an index or -1/None/False)
+- Right answers: sort -> sorted(input); search -> any i with arr[i] == target,
+  or "not found" if target is absent
+- Failures: wrong result, exception, or exceeding the step limit (infinite loop)
+- Inputs: fixed edge cases first, then seeded random lists, length 0 to 8,
+  values -5 to 5. Same code must always give the same result.
+- Budget: about 300 inputs or 2 seconds, whichever comes first
+- Logic lives in src/runner/hunter.py (pure Python, testable with pytest)
+- The user's code is never edited. Failing inputs are run by calling the
+  function directly.

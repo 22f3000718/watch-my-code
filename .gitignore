@@ -4,3 +4,4 @@ public/pyodide
 .vercel
 __pycache__
 .claude/settings.local.json
+.env*

@@ -91,6 +91,9 @@ export function createBars(el, rec, opt, ctx) {
     const inside = new Set(touched.filter(t => t.index >= 0 && t.index < n).map(t => t.index))
     const ptrs = pointers(step, n).filter(p => p.index >= 0)
     const slots = Math.max(maxLen, n + (outside.length || ptrs.some(p => p.index === n) ? 1 : 0))
+    const iIndex = ptrs.find(p => p.name === 'i')?.index
+    const jIndex = ptrs.find(p => p.name === 'j')?.index
+    const badHere = ctx.bad && ctx.bad.ref === ref && ctx.bad.step === i ? new Set(ctx.bad.values) : null
 
     const m = { top: 28, bottom: 34 + 16 * Math.min(3, ptrs.length + 1), left: 16, right: 16 }
     const x = d3.scaleBand().domain(d3.range(slots)).range([m.left, w - m.right]).paddingInner(0.18).paddingOuter(0.1)
@@ -111,6 +114,8 @@ export function createBars(el, rec, opt, ctx) {
       moved: prevTok && prevTok.indexOf(tok[k]) !== -1 && prevTok.indexOf(tok[k]) !== k,
       fresh: prevTok && !prevVal.has(tok[k]),
       touched: inside.has(k),
+      ptr: k === iIndex ? 'i' : k === jIndex ? 'j' : null,
+      bad: badHere ? badHere.has(v) : false,
     }))
     const err = step.event === 'exception'
     const t = svg.transition().duration(dur).ease(d3.easeCubicOut)
@@ -125,7 +130,7 @@ export function createBars(el, rec, opt, ctx) {
       update => update,
       exit => exit.classed('lost', true).transition(t).attr('y', y0).attr('height', 0).style('opacity', 0).remove(),
     )
-      .attr('class', d => 'bar' + (d.fresh ? ' changed' : '') + (d.moved ? ' moved' : '') + (d.touched ? (err ? ' bad' : ' touched') : ''))
+      .attr('class', d => 'bar' + (d.fresh ? ' changed' : '') + (d.moved ? ' moved' : '') + (d.touched ? (err ? ' bad' : ' touched') : '') + (d.bad ? ' bad' : '') + (d.ptr ? ' ptr-' + d.ptr : ''))
       .transition(t)
       .attr('x', d => x(d.k) + off)
       .attr('width', bw)

@@ -23,6 +23,7 @@ const el = {
   run: $('run'), share: $('share'), status: $('status'), examples: $('examples'), stdin: $('stdin'),
   output: $('output'), caption: $('caption'), view: $('view'), viewSelect: $('view-select'),
   vars: $('vars'), checks: $('checks'), stale: $('stale'), theme: $('theme'),
+  huntBar: $('hunt-bar'), huntBack: $('hunt-back'), huntMode: $('hunt-mode'),
 }
 
 const THEME_KEY = 'theme'
@@ -43,7 +44,10 @@ el.theme.addEventListener('click', () => {
 })
 applyTheme()
 
-const state = { rec: null, lines: [], options: [], view: null, kind: null, checks: [], runId: 0, source: '' }
+const state = {
+  rec: null, lines: [], options: [], view: null, kind: null, checks: [], runId: 0, source: '',
+  huntId: 0, huntResult: null, preview: false, badStep: null,
+}
 
 function setStatus(text, cls) {
   el.status.textContent = text
@@ -52,6 +56,7 @@ function setStatus(text, cls) {
 
 let worker = null
 let pending = null
+let huntPending = null
 
 function startWorker() {
   worker = new Worker(new URL('./runner/worker.js', import.meta.url), { type: 'module' })
@@ -71,6 +76,13 @@ function startWorker() {
     } else if (m.type === 'fatal') {
       setStatus('Python failed to load', 'bad')
       el.caption.innerHTML = `<div class="cap-notes"><div class="note bad">Could not start Python: ${escapeHtml(m.message)}</div></div>`
+    } else if (m.type === 'hunt-result' || m.type === 'hunt-crash') {
+      if (huntPending && m.id === huntPending.id) {
+        const p = huntPending
+        huntPending = null
+        if (m.type === 'hunt-result') p.resolve(JSON.parse(m.huntJson))
+        else p.reject(new Error(m.message))
+      }
     } else if (pending && m.id === pending.id) {
       clearTimeout(pending.timer)
       const p = pending
@@ -94,6 +106,42 @@ function execute(code, stdin) {
     worker.postMessage({ id, code, stdin })
   })
 }
+
+function huntCode(code, forceKind) {
+  return new Promise((resolve, reject) => {
+    const id = ++state.huntId
+    huntPending = { id, resolve, reject }
+    worker.postMessage({ type: 'hunt', id, code, forceKind })
+  })
+}
+
+function maybeHunt(code) {
+  const mode = el.huntMode.value
+  if (mode === 'off') return
+  const forceKind = mode === 'sort' || mode === 'search' ? mode : null
+  setStatus('Testing your code on 300 inputs…', 'loading')
+  huntCode(code, forceKind)
+    .then(result => {
+      if (state.source !== code || state.preview) return
+      state.huntResult = result
+      renderChecks()
+      updateRunStatus()
+    })
+    .catch(() => {
+      if (state.source !== code || state.preview) return
+      updateRunStatus()
+    })
+}
+
+el.huntMode.addEventListener('change', () => {
+  if (!state.rec || state.preview || state.rec.error) return
+  if (el.huntMode.value === 'off') {
+    state.huntResult = null
+    renderChecks()
+    return
+  }
+  maybeHunt(state.source)
+})
 
 const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
@@ -184,7 +232,10 @@ async function run() {
     state.autorun = true
     return
   }
-  const code = editor.get()
+  await runCode(editor.get())
+}
+
+async function runCode(code, { preview = false } = {}) {
   el.run.disabled = true
   setStatus('Running…', 'loading')
   player.pause()
@@ -199,12 +250,16 @@ async function run() {
   }
   el.run.disabled = false
   el.stale.hidden = true
-  load(code, rec)
+  load(code, rec, { preview })
 }
 
 function clearRecording() {
   state.rec = null
   state.view = null
+  state.huntResult = null
+  state.preview = false
+  state.badStep = null
+  el.huntBar.hidden = true
   player.load(0)
   editor.clear()
   el.stale.hidden = true
@@ -230,15 +285,25 @@ function clearRun(message) {
   el.checks.innerHTML = `<div class="check fail"><span class="mark">✗</span><div><div class="check-title">Did not finish</div><div class="check-detail">${escapeHtml(message)}</div></div></div>`
 }
 
-function load(code, rec) {
+function updateRunStatus() {
+  const n = state.rec.steps.length
+  const failed = state.checks.filter(c => !c.ok).length
+  setStatus(`${n} step${n === 1 ? '' : 's'}${failed ? ` · ${failed} problem${failed > 1 ? 's' : ''}` : ''}`, failed ? 'bad' : 'ok')
+}
+
+function load(code, rec, { preview = false } = {}) {
   state.rec = rec
   state.source = code
   state.lines = code.split('\n')
+  state.preview = preview
+  state.huntResult = null
+  el.huntBar.hidden = !preview
   state.options = detect(rec)
   state.checks = runChecks(rec, code, state.options)
+  const bad = state.checks.find(c => c.badValues)
+  state.badStep = bad ? { step: bad.step, ref: bad.ref, values: bad.badValues } : null
   const n = rec.steps.length
-  const failed = state.checks.filter(c => !c.ok).length
-  setStatus(`${n} step${n === 1 ? '' : 's'}${failed ? ` · ${failed} problem${failed > 1 ? 's' : ''}` : ''}`, failed ? 'bad' : 'ok')
+  updateRunStatus()
 
   el.viewSelect.innerHTML = state.options.map((o, k) => `<option value="${k}">${escapeHtml(o.label)}${k === 0 ? ' (auto)' : ''}</option>`).join('')
   el.viewSelect.disabled = state.options.length < 2
@@ -247,6 +312,7 @@ function load(code, rec) {
 
   const marks = state.checks.filter(c => !c.ok && c.step != null).map(c => ({ step: c.step, title: c.title }))
   player.load(n, marks)
+  if (!preview && !rec.error) maybeHunt(code)
   if (!n) {
     showNoSteps()
     return
@@ -260,7 +326,7 @@ function setView(k) {
   state.kind = opt.kind
   el.view.innerHTML = ''
   el.view.dataset.kind = opt.kind
-  state.view = VIEWS[opt.kind](el.view, state.rec, opt, { lines: state.lines })
+  state.view = VIEWS[opt.kind](el.view, state.rec, opt, { lines: state.lines, bad: state.badStep })
 }
 
 el.viewSelect.addEventListener('change', () => {
@@ -274,10 +340,10 @@ function showNoSteps() {
   el.vars.innerHTML = ''
   el.output.innerHTML = escapeHtml(state.rec.output) + (err ? `<span class="err">${escapeHtml(`${err.type}: ${err.msg} (line ${err.line})`)}</span>` : '')
   if (err) {
-    editor.mark(err.line, 'bad')
+    if (!state.preview) editor.mark(err.line, 'bad')
     el.caption.innerHTML = captionHtml({ line: err.line, text: (state.lines[err.line - 1] || '').trim(), notes: [`${err.type}: ${err.msg}`], tone: 'bad' })
   } else {
-    editor.clear()
+    if (!state.preview) editor.clear()
     el.caption.innerHTML = '<div class="cap-notes"><div class="note main">No lines ran. Write some code and press Run.</div></div>'
   }
 }
@@ -295,7 +361,7 @@ function show(i, { dur = 250 } = {}) {
   document.documentElement.style.setProperty('--dur', `${Math.round(dur)}ms`)
   const step = rec.steps[i]
   const cap = caption(rec, i, state.lines)
-  editor.mark(step.line, cap.tone)
+  if (!state.preview) editor.mark(step.line, cap.tone)
   el.caption.innerHTML = captionHtml(cap)
   state.view.render(i, dur)
   renderVars(i)
@@ -322,8 +388,26 @@ function renderVars(i) {
   }).join('')
 }
 
+function huntHtml() {
+  const r = state.huntResult
+  if (!r || r.status === 'unsure') return ''
+  if (r.status === 'pass') {
+    return `
+    <div class="check hunt pass">
+      <span class="mark">✓</span>
+      <div><div class="check-title">Passed ${r.tested} inputs, including edge cases.</div></div>
+    </div>`
+  }
+  return `
+    <div class="check hunt fail">
+      <span class="mark">✗</span>
+      <div><div class="check-title">${escapeHtml(r.message)}</div>
+      <button class="hunt-watch ghost-btn" type="button">Watch this input</button></div>
+    </div>`
+}
+
 function renderChecks() {
-  el.checks.innerHTML = state.checks.map(c => `
+  el.checks.innerHTML = huntHtml() + state.checks.map(c => `
     <div class="check ${c.ok ? 'pass' : 'fail'}${c.step != null ? ' link' : ''}" data-step="${c.step ?? ''}" tabindex="${c.step != null ? 0 : -1}">
       <span class="mark">${c.ok ? '✓' : '✗'}</span>
       <div><div class="check-title">${escapeHtml(c.title)}</div><div class="check-detail">${escapeHtml(c.detail)}</div>
@@ -332,10 +416,20 @@ function renderChecks() {
 }
 
 el.checks.addEventListener('click', e => {
+  const watch = e.target.closest('.hunt-watch')
+  if (watch && state.huntResult && state.huntResult.status === 'fail') {
+    runCode(state.huntResult.replay, { preview: true })
+    return
+  }
   const c = e.target.closest('.check.link')
   if (!c) return
   player.pause()
   player.go(Number(c.dataset.step))
+})
+
+el.huntBack.addEventListener('click', () => {
+  el.huntBar.hidden = true
+  runCode(editor.get())
 })
 
 el.run.addEventListener('click', () => run())

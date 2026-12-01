@@ -78,7 +78,8 @@ function sortChecks(rec, ref, name) {
     const parts = []
     if (broken.lost.length) parts.push(`${broken.lost.join(', ')} disappeared`)
     if (broken.extra.length) parts.push(`${broken.extra.join(', ')} now appears ${broken.extra.length === 1 ? 'twice' : 'too often'}`)
-    out.push({ ok: false, title: `${name} lost values while sorting`, detail: `At line ${s.line}: ${parts.join(' and ')}. A sort should only move values around.`, step: broken.i })
+    const badValues = [...new Set([...broken.lost, ...broken.extra])]
+    out.push({ ok: false, title: `${name} lost values while sorting`, detail: `At line ${s.line}: ${parts.join(' and ')}. A sort should only move values around.`, step: broken.i, ref, badValues })
   } else {
     out.push({ ok: true, title: `${name} keeps the same values`, detail: 'Values only moved, none were lost or copied.', step: null })
   }
